@@ -1,0 +1,1 @@
+Ao menos para entidades
