@@ -1,0 +1,17 @@
+services:
+  api:
+    build: ./api
+    ports:
+      - "${API_PORT}:3000"
+    environment:
+      - SGEA_DB_SERVER=${SGEA_DB_SERVER}
+      - SGEA_DB_DATABASE=${SGEA_DB_DATABASE}
+      - SGEA_DB_USER=${SGEA_DB_USER}
+      - SGEA_DB_PASSWORD=${SGEA_DB_PASSWORD}
+      - PORT=3000
+    env_file:
+      - .env
+    volumes:
+      - ./api:/app
+      - /app/node_modules
+
