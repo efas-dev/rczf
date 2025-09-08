@@ -1,0 +1,139 @@
+Atualmente na API existe uma rota para consulta de ajuizamento com Parâmetros fornecidos na chamada API.
+Preciso de um novo endpoint /estatisticas/habilitacoes_ativas com a mesma lógica de parâmetros (periodicidade e recorte de anos).
+No entanto, para ser mais eficiente o consumo do serviço de MSSQL, o parâmetro periodicidade (anual, trimestral, mensal) deve gerar consulta com a query específica aplicável, dentre as que listo abaixo.
+
+
+-- =====================================================
+-- QUERIES OTIMIZADAS PARA HABILITAÇÕES POR PERIODICIDADE
+-- Escolha UMA das 3 queries abaixo baseada na periodicidade desejada
+-- =====================================================
+
+-- CONFIGURAÇÃO GLOBAL
+DECLARE @filtro_anos INT = 5; -- NULL = todos os anos, N = últimos N anos
+
+-- =====================================================
+-- QUERY 1: HABILITAÇÕES ATIVAS POR ANO
+-- =====================================================
+
+WITH anos_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_INICIO))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = MAX(YEAR(COALESCE(DT_FINAL, GETDATE())))
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+anos AS (
+    SELECT start_year as ano FROM anos_range
+    UNION ALL
+    SELECT ano + 1 
+    FROM anos a 
+    CROSS JOIN anos_range r 
+    WHERE a.ano < r.end_year
+)
+SELECT 
+    CAST(a.ano AS VARCHAR(4)) as periodo,
+    COUNT(DISTINCT h.CD_CLIENTE) AS habilitacoes_ativas,
+    DATEFROMPARTS(a.ano, 1, 1) as inicio_periodo,
+    DATEFROMPARTS(a.ano, 12, 31) as fim_periodo,
+    MIN(h.DT_INICIO) as primeira_habilitacao,
+    MAX(COALESCE(h.DT_FINAL, GETDATE())) as ultima_habilitacao
+FROM anos a
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON h.DT_INICIO < DATEFROMPARTS(a.ano + 1, 1, 1)
+    AND (h.DT_FINAL IS NULL OR h.DT_FINAL >= DATEFROMPARTS(a.ano + 1, 1, 1))
+GROUP BY a.ano
+ORDER BY a.ano
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 2: HABILITAÇÕES ATIVAS POR TRIMESTRE
+-- =====================================================
+
+WITH trimestres_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_INICIO))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = MAX(YEAR(COALESCE(DT_FINAL, GETDATE()))),
+        end_trimestre = CEILING(MONTH(MAX(COALESCE(DT_FINAL, GETDATE()))) / 3.0)
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+trimestres AS (
+    SELECT 
+        start_year as ano, 
+        1 as trimestre 
+    FROM trimestres_range
+    
+    UNION ALL
+    
+    SELECT 
+        CASE WHEN t.trimestre = 4 THEN t.ano + 1 ELSE t.ano END,
+        CASE WHEN t.trimestre = 4 THEN 1 ELSE t.trimestre + 1 END
+    FROM trimestres t 
+    CROSS JOIN trimestres_range r
+    WHERE t.ano < r.end_year 
+       OR (t.ano = r.end_year AND t.trimestre < r.end_trimestre)
+)
+SELECT 
+    CONCAT(t.ano, '-T', t.trimestre) as periodo,
+    COUNT(DISTINCT h.CD_CLIENTE) AS habilitacoes_ativas,
+    DATEFROMPARTS(t.ano, (t.trimestre - 1) * 3 + 1, 1) as inicio_periodo,
+    EOMONTH(DATEFROMPARTS(t.ano, t.trimestre * 3, 1)) as fim_periodo,
+    MIN(h.DT_INICIO) as primeira_habilitacao,
+    MAX(COALESCE(h.DT_FINAL, GETDATE())) as ultima_habilitacao
+FROM trimestres t
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON h.DT_INICIO < CASE 
+        WHEN t.trimestre = 4 THEN DATEFROMPARTS(t.ano + 1, 1, 1)
+        ELSE DATEFROMPARTS(t.ano, t.trimestre * 3 + 1, 1)
+    END
+    AND (h.DT_FINAL IS NULL OR h.DT_FINAL >= CASE 
+        WHEN t.trimestre = 4 THEN DATEFROMPARTS(t.ano + 1, 1, 1)
+        ELSE DATEFROMPARTS(t.ano, t.trimestre * 3 + 1, 1)
+    END)
+GROUP BY t.ano, t.trimestre
+ORDER BY t.ano, t.trimestre
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 3: HABILITAÇÕES ATIVAS POR MÊS
+-- =====================================================
+
+WITH meses_range AS (
+    SELECT 
+        start_date = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                DATEFROMPARTS(MIN(YEAR(DT_INICIO)), MIN(MONTH(DT_INICIO)), 1)
+            ELSE 
+                DATEFROMPARTS(YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE())), 1, 1)
+        END,
+        end_date = EOMONTH(MAX(COALESCE(DT_FINAL, GETDATE())))
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+meses AS (
+    SELECT start_date as data_mes FROM meses_range
+    
+    UNION ALL
+    
+    SELECT DATEADD(MONTH, 1, m.data_mes)
+    FROM meses m 
+    CROSS JOIN meses_range r 
+    WHERE m.data_mes < r.end_date
+)
+SELECT 
+    FORMAT(m.data_mes, 'yyyy-MM') as periodo,
+    COUNT(DISTINCT h.CD_CLIENTE) AS habilitacoes_ativas,
+    m.data_mes as inicio_periodo,
+    EOMONTH(m.data_mes) as fim_periodo,
+    MIN(h.DT_INICIO) as primeira_habilitacao,
+    MAX(COALESCE(h.DT_FINAL, GETDATE())) as ultima_habilitacao
+FROM meses m
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON h.DT_INICIO < DATEADD(MONTH, 1, m.data_mes)
+    AND (h.DT_FINAL IS NULL OR h.DT_FINAL >= DATEADD(MONTH, 1, m.data_mes))
+GROUP BY m.data_mes
+ORDER BY m.data_mes
+OPTION (MAXRECURSION 0);
