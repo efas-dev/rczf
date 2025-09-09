@@ -1,0 +1,68 @@
+# Implementação do Gráfico de Habilitações Início/Fim - CONCLUÍDA
+
+## Resumo
+Foi criado um novo componente de gráfico para visualizar habilitações abertas, fechadas e balanço ao longo do tempo, integrado à página Charts existente.
+
+## Arquivos Criados/Modificados
+
+### 1. `/front/components/chart-habilitacoes-inicio-fim.tsx` - NOVO
+- Componente React com gráfico de linha usando Recharts
+- 3 switches (ShadcnUI) para controlar exibição de: Abertas, Fechadas, Balanço
+- Controles de periodicidade (Anual/Trimestral/Mensal) e recorte por anos
+- Layout consistente com os outros gráficos da página
+
+### 2. `/front/components/ui/switch.tsx` - NOVO  
+- Componente Switch do ShadcnUI baseado em Radix UI
+- Componente padrão para toggles na interface
+
+### 3. `/front/components/ui/label.tsx` - NOVO
+- Componente Label do ShadcnUI para textos de formulário
+- Usado nos switches para identificação
+
+### 4. `/front/app/page.tsx` - MODIFICADO
+- Adicionada importação do novo componente
+- Integrado o gráfico abaixo dos existentes na página
+
+## Funcionalidades Implementadas
+
+### ✅ API Integration
+- **Endpoint**: `/estatisticas/habilitacoes_inicio_fim`
+- **Método**: 3 chamadas paralelas (abertas, fechadas, balanço)
+- **Parâmetros**: periodicidade + tipo_estatistica + filtro_anos (opcional)
+
+### ✅ Controles Interativos
+- **Switches**: Abertas (ON), Fechadas (ON), Balanço (OFF) por padrão
+- **Periodicidade**: Botões para Anual/Trimestral/Mensal
+- **Recorte**: Campo numérico para filtrar por anos
+
+### ✅ Visualização
+- **Gráfico**: LineChart com múltiplas linhas condicionais
+- **Cores**: chart-1 (Abertas), chart-2 (Fechadas), chart-3 (Balanço)
+- **Responsivo**: ResponsiveContainer com altura 300px
+
+### ✅ UX/UI
+- **Layout**: Consistente com outros gráficos (CardHeader + controles alinhados)
+- **Loading**: Estado de carregamento com mensagem
+- **Erro**: Tratamento de erro com console.log detalhado
+
+## Diferenças da Implementação Original
+- **API**: Descoberto que endpoint requer parâmetro `tipo_estatistica` obrigatório
+- **Estratégia**: Mudança de 1 chamada para 3 chamadas paralelas
+- **Gráfico**: LineChart ao invés de AreaChart para consistência com página
+- **Switches**: Movidos para header ao lado dos controles (não abaixo)
+
+## Dependências Utilizadas
+- React + Next.js
+- Recharts (LineChart, XAxis, YAxis, etc.)  
+- ShadcnUI (Card, Switch, Label, Input, Button)
+- Radix UI (@radix-ui/react-switch, @radix-ui/react-label)
+
+## Status
+🟢 **CONCLUÍDO** - Componente totalmente funcional e integrado
+
+## Logs de Debug
+O componente inclui console.log detalhado para debug:
+- URLs das chamadas da API
+- Status das respostas HTTP  
+- Dados recebidos de cada endpoint
+- Dados combinados finais

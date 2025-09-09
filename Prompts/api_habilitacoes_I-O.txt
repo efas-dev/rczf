@@ -1,135 +1,439 @@
-Atualmente na API existe uma rota para consulta de ajuizamento com Parâmetros fornecidos na chamada API.
-Preciso de um novo endpoint /estatisticas/habilitacoes_ativas com a mesma lógica de parâmetros (periodicidade e recorte de anos).
+Atualmente na API existe uma rota para consulta de habilitacoes ativas com Parâmetros fornecidos na chamada API.
+Preciso de um novo endpoint /estatisticas/habilitacoes_inicio_fim com a mesma lógica de parâmetros (periodicidade e recorte de anos).
 No entanto, para ser mais eficiente o consumo do serviço de MSSQL, o parâmetro periodicidade (anual, trimestral, mensal) deve gerar consulta com a query específica aplicável, dentre as que listo abaixo.
 
+-- =====================================================
+-- QUERIES PARA HABILITAÇÕES: ABERTAS, FECHADAS E BALANÇO
+-- Escolha UMA das 9 queries abaixo baseada no grupo e periodicidade desejada
+-- =====================================================
 
-"use client"
+-- CONFIGURAÇÃO GLOBAL
+DECLARE @filtro_anos INT = 5; -- NULL = todos os anos, N = últimos N anos
 
-import { TrendingUp } from "lucide-react"
-import { Area, AreaChart, CartesianGrid, XAxis } from "recharts"
+-- =====================================================
+-- GRUPO 1: HABILITAÇÕES ABERTAS POR PERÍODO
+-- =====================================================
 
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart"
+-- =====================================================
+-- QUERY 1A: HABILITAÇÕES ABERTAS POR ANO
+-- =====================================================
 
-export const description = "An area chart with gradient fill"
+WITH anos_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_INICIO))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE())
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+),
+anos AS (
+    SELECT start_year as ano FROM anos_range
+    UNION ALL
+    SELECT ano + 1 
+    FROM anos a 
+    CROSS JOIN anos_range r 
+    WHERE a.ano < r.end_year
+)
+SELECT 
+    CAST(a.ano AS VARCHAR(4)) as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_abertas,
+    DATEFROMPARTS(a.ano, 1, 1) as inicio_periodo,
+    DATEFROMPARTS(a.ano, 12, 31) as fim_periodo
+FROM anos a
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_INICIO) = a.ano
+GROUP BY a.ano
+ORDER BY a.ano
+OPTION (MAXRECURSION 0);
 
-const chartData = [
-  { month: "January", desktop: 186, mobile: 80 },
-  { month: "February", desktop: 305, mobile: 200 },
-  { month: "March", desktop: 237, mobile: 120 },
-  { month: "April", desktop: 73, mobile: 190 },
-  { month: "May", desktop: 209, mobile: 130 },
-  { month: "June", desktop: 214, mobile: 140 },
-]
+-- =====================================================
+-- QUERY 1B: HABILITAÇÕES ABERTAS POR TRIMESTRE
+-- =====================================================
 
-const chartConfig = {
-  desktop: {
-    label: "Desktop",
-    color: "var(--chart-1)",
-  },
-  mobile: {
-    label: "Mobile",
-    color: "var(--chart-2)",
-  },
-} satisfies ChartConfig
+WITH trimestres_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_INICIO))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE()),
+        end_trimestre = CEILING(MONTH(GETDATE()) / 3.0)
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+),
+trimestres AS (
+    SELECT 
+        start_year as ano, 
+        1 as trimestre 
+    FROM trimestres_range
+    
+    UNION ALL
+    
+    SELECT 
+        CASE WHEN t.trimestre = 4 THEN t.ano + 1 ELSE t.ano END,
+        CASE WHEN t.trimestre = 4 THEN 1 ELSE t.trimestre + 1 END
+    FROM trimestres t 
+    CROSS JOIN trimestres_range r
+    WHERE t.ano < r.end_year 
+       OR (t.ano = r.end_year AND t.trimestre < r.end_trimestre)
+)
+SELECT 
+    CONCAT(t.ano, '-T', t.trimestre) as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_abertas,
+    DATEFROMPARTS(t.ano, (t.trimestre - 1) * 3 + 1, 1) as inicio_periodo,
+    EOMONTH(DATEFROMPARTS(t.ano, t.trimestre * 3, 1)) as fim_periodo
+FROM trimestres t
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_INICIO) = t.ano
+    AND CEILING(MONTH(h.DT_INICIO) / 3.0) = t.trimestre
+GROUP BY t.ano, t.trimestre
+ORDER BY t.ano, t.trimestre
+OPTION (MAXRECURSION 0);
 
-export function ChartAreaGradient() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Area Chart - Gradient</CardTitle>
-        <CardDescription>
-          Showing total visitors for the last 6 months
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ChartContainer config={chartConfig}>
-          <AreaChart
-            accessibilityLayer
-            data={chartData}
-            margin={{
-              left: 12,
-              right: 12,
-            }}
-          >
-            <CartesianGrid vertical={false} />
-            <XAxis
-              dataKey="month"
-              tickLine={false}
-              axisLine={false}
-              tickMargin={8}
-              tickFormatter={(value) => value.slice(0, 3)}
-            />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-            <defs>
-              <linearGradient id="fillDesktop" x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="5%"
-                  stopColor="var(--color-desktop)"
-                  stopOpacity={0.8}
-                />
-                <stop
-                  offset="95%"
-                  stopColor="var(--color-desktop)"
-                  stopOpacity={0.1}
-                />
-              </linearGradient>
-              <linearGradient id="fillMobile" x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  offset="5%"
-                  stopColor="var(--color-mobile)"
-                  stopOpacity={0.8}
-                />
-                <stop
-                  offset="95%"
-                  stopColor="var(--color-mobile)"
-                  stopOpacity={0.1}
-                />
-              </linearGradient>
-            </defs>
-            <Area
-              dataKey="mobile"
-              type="natural"
-              fill="url(#fillMobile)"
-              fillOpacity={0.4}
-              stroke="var(--color-mobile)"
-              stackId="a"
-            />
-            <Area
-              dataKey="desktop"
-              type="natural"
-              fill="url(#fillDesktop)"
-              fillOpacity={0.4}
-              stroke="var(--color-desktop)"
-              stackId="a"
-            />
-          </AreaChart>
-        </ChartContainer>
-      </CardContent>
-      <CardFooter>
-        <div className="flex w-full items-start gap-2 text-sm">
-          <div className="grid gap-2">
-            <div className="flex items-center gap-2 leading-none font-medium">
-              Trending up by 5.2% this month <TrendingUp className="h-4 w-4" />
-            </div>
-            <div className="text-muted-foreground flex items-center gap-2 leading-none">
-              January - June 2024
-            </div>
-          </div>
-        </div>
-      </CardFooter>
-    </Card>
-  )
-}
+-- =====================================================
+-- QUERY 1C: HABILITAÇÕES ABERTAS POR MÊS
+-- =====================================================
+
+WITH meses_range AS (
+    SELECT 
+        start_date = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                DATEFROMPARTS(MIN(YEAR(DT_INICIO)), MIN(MONTH(DT_INICIO)), 1)
+            ELSE 
+                DATEFROMPARTS(YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE())), 1, 1)
+        END,
+        end_date = DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+),
+meses AS (
+    SELECT start_date as data_mes FROM meses_range
+    
+    UNION ALL
+    
+    SELECT DATEADD(MONTH, 1, m.data_mes)
+    FROM meses m 
+    CROSS JOIN meses_range r 
+    WHERE m.data_mes < r.end_date
+)
+SELECT 
+    FORMAT(m.data_mes, 'yyyy-MM') as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_abertas,
+    m.data_mes as inicio_periodo,
+    EOMONTH(m.data_mes) as fim_periodo
+FROM meses m
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_INICIO) = YEAR(m.data_mes)
+    AND MONTH(h.DT_INICIO) = MONTH(m.data_mes)
+GROUP BY m.data_mes
+ORDER BY m.data_mes
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- GRUPO 2: HABILITAÇÕES FECHADAS POR PERÍODO
+-- =====================================================
+
+-- =====================================================
+-- QUERY 2A: HABILITAÇÕES FECHADAS POR ANO
+-- =====================================================
+
+WITH anos_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_FINAL))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE())
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+),
+anos AS (
+    SELECT start_year as ano FROM anos_range
+    UNION ALL
+    SELECT ano + 1 
+    FROM anos a 
+    CROSS JOIN anos_range r 
+    WHERE a.ano < r.end_year
+)
+SELECT 
+    CAST(a.ano AS VARCHAR(4)) as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_fechadas,
+    DATEFROMPARTS(a.ano, 1, 1) as inicio_periodo,
+    DATEFROMPARTS(a.ano, 12, 31) as fim_periodo
+FROM anos a
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_FINAL) = a.ano
+GROUP BY a.ano
+ORDER BY a.ano
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 2B: HABILITAÇÕES FECHADAS POR TRIMESTRE
+-- =====================================================
+
+WITH trimestres_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN MIN(YEAR(DT_FINAL))
+            ELSE YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE()),
+        end_trimestre = CEILING(MONTH(GETDATE()) / 3.0)
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+),
+trimestres AS (
+    SELECT 
+        start_year as ano, 
+        1 as trimestre 
+    FROM trimestres_range
+    
+    UNION ALL
+    
+    SELECT 
+        CASE WHEN t.trimestre = 4 THEN t.ano + 1 ELSE t.ano END,
+        CASE WHEN t.trimestre = 4 THEN 1 ELSE t.trimestre + 1 END
+    FROM trimestres t 
+    CROSS JOIN trimestres_range r
+    WHERE t.ano < r.end_year 
+       OR (t.ano = r.end_year AND t.trimestre < r.end_trimestre)
+)
+SELECT 
+    CONCAT(t.ano, '-T', t.trimestre) as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_fechadas,
+    DATEFROMPARTS(t.ano, (t.trimestre - 1) * 3 + 1, 1) as inicio_periodo,
+    EOMONTH(DATEFROMPARTS(t.ano, t.trimestre * 3, 1)) as fim_periodo
+FROM trimestres t
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_FINAL) = t.ano
+    AND CEILING(MONTH(h.DT_FINAL) / 3.0) = t.trimestre
+GROUP BY t.ano, t.trimestre
+ORDER BY t.ano, t.trimestre
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 2C: HABILITAÇÕES FECHADAS POR MÊS
+-- =====================================================
+
+WITH meses_range AS (
+    SELECT 
+        start_date = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                DATEFROMPARTS(MIN(YEAR(DT_FINAL)), MIN(MONTH(DT_FINAL)), 1)
+            ELSE 
+                DATEFROMPARTS(YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE())), 1, 1)
+        END,
+        end_date = DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+),
+meses AS (
+    SELECT start_date as data_mes FROM meses_range
+    
+    UNION ALL
+    
+    SELECT DATEADD(MONTH, 1, m.data_mes)
+    FROM meses m 
+    CROSS JOIN meses_range r 
+    WHERE m.data_mes < r.end_date
+)
+SELECT 
+    FORMAT(m.data_mes, 'yyyy-MM') as periodo,
+    COUNT(h.CD_CLIENTE) AS habilitacoes_fechadas,
+    m.data_mes as inicio_periodo,
+    EOMONTH(m.data_mes) as fim_periodo
+FROM meses m
+LEFT JOIN TB_PROC_AUTOR_HABILITACAO h
+    ON YEAR(h.DT_FINAL) = YEAR(m.data_mes)
+    AND MONTH(h.DT_FINAL) = MONTH(m.data_mes)
+GROUP BY m.data_mes
+ORDER BY m.data_mes
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- GRUPO 3: BALANÇO (ABERTAS - FECHADAS) POR PERÍODO
+-- =====================================================
+
+-- =====================================================
+-- QUERY 3A: BALANÇO POR ANO
+-- =====================================================
+
+WITH anos_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                LEAST(MIN(YEAR(DT_INICIO)), MIN(YEAR(DT_FINAL)))
+            ELSE 
+                YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE())
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+anos AS (
+    SELECT start_year as ano FROM anos_range
+    UNION ALL
+    SELECT ano + 1 
+    FROM anos a 
+    CROSS JOIN anos_range r 
+    WHERE a.ano < r.end_year
+),
+abertas AS (
+    SELECT 
+        YEAR(DT_INICIO) as ano,
+        COUNT(*) as total_abertas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+    GROUP BY YEAR(DT_INICIO)
+),
+fechadas AS (
+    SELECT 
+        YEAR(DT_FINAL) as ano,
+        COUNT(*) as total_fechadas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+    GROUP BY YEAR(DT_FINAL)
+)
+SELECT 
+    CAST(a.ano AS VARCHAR(4)) as periodo,
+    COALESCE(ab.total_abertas, 0) AS habilitacoes_abertas,
+    COALESCE(fe.total_fechadas, 0) AS habilitacoes_fechadas,
+    COALESCE(ab.total_abertas, 0) - COALESCE(fe.total_fechadas, 0) AS balanco,
+    DATEFROMPARTS(a.ano, 1, 1) as inicio_periodo,
+    DATEFROMPARTS(a.ano, 12, 31) as fim_periodo
+FROM anos a
+LEFT JOIN abertas ab ON ab.ano = a.ano
+LEFT JOIN fechadas fe ON fe.ano = a.ano
+ORDER BY a.ano
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 3B: BALANÇO POR TRIMESTRE
+-- =====================================================
+
+WITH trimestres_range AS (
+    SELECT 
+        start_year = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                LEAST(
+                    MIN(YEAR(DT_INICIO)), 
+                    MIN(YEAR(DT_FINAL))
+                )
+            ELSE 
+                YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE()))
+        END,
+        end_year = YEAR(GETDATE()),
+        end_trimestre = CEILING(MONTH(GETDATE()) / 3.0)
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+trimestres AS (
+    SELECT 
+        start_year as ano, 
+        1 as trimestre 
+    FROM trimestres_range
+    
+    UNION ALL
+    
+    SELECT 
+        CASE WHEN t.trimestre = 4 THEN t.ano + 1 ELSE t.ano END,
+        CASE WHEN t.trimestre = 4 THEN 1 ELSE t.trimestre + 1 END
+    FROM trimestres t 
+    CROSS JOIN trimestres_range r
+    WHERE t.ano < r.end_year 
+       OR (t.ano = r.end_year AND t.trimestre < r.end_trimestre)
+),
+abertas AS (
+    SELECT 
+        YEAR(DT_INICIO) as ano,
+        CEILING(MONTH(DT_INICIO) / 3.0) as trimestre,
+        COUNT(*) as total_abertas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+    GROUP BY YEAR(DT_INICIO), CEILING(MONTH(DT_INICIO) / 3.0)
+),
+fechadas AS (
+    SELECT 
+        YEAR(DT_FINAL) as ano,
+        CEILING(MONTH(DT_FINAL) / 3.0) as trimestre,
+        COUNT(*) as total_fechadas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+    GROUP BY YEAR(DT_FINAL), CEILING(MONTH(DT_FINAL) / 3.0)
+)
+SELECT 
+    CONCAT(t.ano, '-T', t.trimestre) as periodo,
+    COALESCE(ab.total_abertas, 0) AS habilitacoes_abertas,
+    COALESCE(fe.total_fechadas, 0) AS habilitacoes_fechadas,
+    COALESCE(ab.total_abertas, 0) - COALESCE(fe.total_fechadas, 0) AS balanco,
+    DATEFROMPARTS(t.ano, (t.trimestre - 1) * 3 + 1, 1) as inicio_periodo,
+    EOMONTH(DATEFROMPARTS(t.ano, t.trimestre * 3, 1)) as fim_periodo
+FROM trimestres t
+LEFT JOIN abertas ab ON ab.ano = t.ano AND ab.trimestre = t.trimestre
+LEFT JOIN fechadas fe ON fe.ano = t.ano AND fe.trimestre = t.trimestre
+ORDER BY t.ano, t.trimestre
+OPTION (MAXRECURSION 0);
+
+-- =====================================================
+-- QUERY 3C: BALANÇO POR MÊS
+-- =====================================================
+
+WITH meses_range AS (
+    SELECT 
+        start_date = CASE 
+            WHEN @filtro_anos IS NULL THEN 
+                DATEFROMPARTS(
+                    LEAST(
+                        MIN(YEAR(DT_INICIO)), 
+                        MIN(YEAR(DT_FINAL))
+                    ), 
+                    LEAST(
+                        MIN(MONTH(DT_INICIO)), 
+                        MIN(MONTH(DT_FINAL))
+                    ), 
+                    1
+                )
+            ELSE 
+                DATEFROMPARTS(YEAR(DATEADD(YEAR, -@filtro_anos, GETDATE())), 1, 1)
+        END,
+        end_date = DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)
+    FROM TB_PROC_AUTOR_HABILITACAO
+),
+meses AS (
+    SELECT start_date as data_mes FROM meses_range
+    
+    UNION ALL
+    
+    SELECT DATEADD(MONTH, 1, m.data_mes)
+    FROM meses m 
+    CROSS JOIN meses_range r 
+    WHERE m.data_mes < r.end_date
+),
+abertas AS (
+    SELECT 
+        DATEFROMPARTS(YEAR(DT_INICIO), MONTH(DT_INICIO), 1) as data_mes,
+        COUNT(*) as total_abertas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_INICIO IS NOT NULL
+    GROUP BY YEAR(DT_INICIO), MONTH(DT_INICIO)
+),
+fechadas AS (
+    SELECT 
+        DATEFROMPARTS(YEAR(DT_FINAL), MONTH(DT_FINAL), 1) as data_mes,
+        COUNT(*) as total_fechadas
+    FROM TB_PROC_AUTOR_HABILITACAO
+    WHERE DT_FINAL IS NOT NULL
+    GROUP BY YEAR(DT_FINAL), MONTH(DT_FINAL)
+)
+SELECT 
+    FORMAT(m.data_mes, 'yyyy-MM') as periodo,
+    COALESCE(ab.total_abertas, 0) AS habilitacoes_abertas,
+    COALESCE(fe.total_fechadas, 0) AS habilitacoes_fechadas,
+    COALESCE(ab.total_abertas, 0) - COALESCE(fe.total_fechadas, 0) AS balanco,
+    m.data_mes as inicio_periodo,
+    EOMONTH(m.data_mes) as fim_periodo
+FROM meses m
+LEFT JOIN abertas ab ON ab.data_mes = m.data_mes
+LEFT JOIN fechadas fe ON fe.data_mes = m.data_mes
+ORDER BY m.data_mes
+OPTION (MAXRECURSION 0);
